@@ -33,7 +33,7 @@ header{display:flex;gap:12px;align-items:center;justify-content:center}
 main{display:none}
 body{background:#fff;color:#000}
 #folhaQR{display:flex;flex-wrap:wrap;gap:4mm}
-.etiqueta{width:40mm;text-align:center;font-size:9pt;border:1px dashed #999;padding:2mm;break-inside:avoid}
+.etiqueta{width:40mm;text-align:center;font-size:12pt;font-weight:bold;border:1px dashed #999;padding:2mm;break-inside:avoid}
 .etiqueta img{width:30mm;height:30mm}
 }
 </style>
@@ -132,7 +132,7 @@ function imprimir(lista) {
     q.make();
     const e = el('div', '', 'etiqueta'), img = el('img');
     img.src = q.createDataURL(8);
-    e.append(img, el('div', f.id), el('div', [f.dados.Tipo, f.dados.Marca].join(' ')));
+    e.append(img, el('div', f.id + ' - ' + f.dados.Tipo));
     return e;
   }));
   setTimeout(() => window.print(), 300);
