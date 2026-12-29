@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagnostico e Programacao</title>
+<style>
+:root{color-scheme:light dark;--fundo:#eef1f3;--cartao:#fff;--texto:#17242d;--suave:#5b6b76;--linha:#cfd7dc;--azul:#14577a;--livre:#1f7a4d;--fora:#b36200}
+@media(prefers-color-scheme:dark){:root{--fundo:#11191f;--cartao:#1b262e;--texto:#e8eef2;--suave:#9fb0bb;--linha:#33434e;--azul:#2b7ea8;--livre:#46b47e;--fora:#e89a3c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fundo);color:var(--texto);font:16px/1.45 system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:16px}
+h1{font-size:1.5rem;margin:4px 0 12px}
+input,button{font:inherit;border-radius:8px;border:1px solid var(--linha);padding:11px;width:100%;background:var(--cartao);color:var(--texto)}
+button{cursor:pointer;background:var(--azul);border-color:var(--azul);color:#fff;font-weight:600}
+button:disabled{opacity:.5}
+article{background:var(--cartao);border-left:10px solid var(--livre);border-radius:6px;padding:12px 14px;margin:12px 0}
+article.fora{border-color:var(--fora)}
+.estado{font-weight:700;color:var(--livre);margin:8px 0}
+.fora .estado{color:var(--fora)}
+small,summary{color:var(--suave);font-size:.9rem}
+details{margin-top:8px}
+label{display:block;margin:8px 0}
+#msg{position:sticky;top:0;padding:8px 0;background:var(--fundo);font-weight:600}
+#msg:empty{display:none}
+header{display:flex;gap:12px;align-items:center;justify-content:center}
+#logo{max-height:56px;max-width:45%}
+[hidden]{display:none!important}
+.foto{display:block;max-width:100%;max-height:220px;margin:8px auto;border-radius:6px}
+.extra{margin-top:8px;background:none;color:var(--texto);border-color:var(--linha)}
+#folhaQR{display:none}
+@media print{
+main{display:none}
+body{background:#fff;color:#000}
+#folhaQR{display:flex;flex-wrap:wrap;gap:4mm}
+.etiqueta{width:40mm;text-align:center;font-size:9pt;border:1px dashed #999;padding:2mm;break-inside:avoid}
+.etiqueta img{width:30mm;height:30mm}
+}
+</style>
+</head>
+<body>
+<main>
+<header><img id="logo" alt="Logótipo" hidden><h1>Registo de Equipamentos de Diagnóstico e Programação</h1></header>
+<button id="todas" hidden>Ver todos os equipamentos</button>
+<div id="msg" role="status">A carregar…</div>
+<label>O seu nome:<input id="nome" autocomplete="name"></label>
+<input id="pesquisa" type="search" placeholder="Pesquisar: ID, marca, modelo, SN, compatibilidade, técnico" aria-label="Pesquisar">
+<div id="lista"></div>
+<details id="novo">
+<summary>Registar novo equipamento</summary>
+<div id="campos"></div>
+<label>Foto do equipamento<input id="ficheiro" type="file" accept="image/*"></label>
+<button id="guardar">Guardar equipamento</button>
+</details>
+<p><button id="etiquetas">Imprimir etiquetas QR da lista</button></p>
+</main>
+<div id="folhaQR"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script>
+// PREENCHER: link do Apps Script (termina em /exec)
+const API = 'https://script.google.com/macros/s/AKfycbwSm248vx8RGKUYPdOwM95i2a9G4vnzVsLuVXlTN_HDtda0_RTiCOKzBcJcgVfGFPus4w/exec';
+
+async function api(fn, ...args) {
+  let codigo = '';
+  try { codigo = localStorage.getItem('codigo') || ''; } catch (e) {}
+  const resposta = await fetch(API, { method: 'POST', body: JSON.stringify({ fn, args, codigo }) });
+  const r = await resposta.json();
+  if (r.ok) return r.dados;
+  if (r.erro !== 'CODIGO') throw new Error(r.erro);
+  const novo = prompt('Código de acesso da equipa:');
+  if (!novo) throw new Error('É necessário o código de acesso. Recarregue a página.');
+  try { localStorage.setItem('codigo', novo.trim()); } catch (e) {}
+  return api(fn, ...args);
+}
+
+const $ = id => document.getElementById(id);
+let D = { campos: [], ferramentas: [] };
+let so = ''; // ID aberto por código QR
+const fotos = {}; // cache das fotos já carregadas
+const el = (tag, texto, classe) => {
+  const e = document.createElement(tag);
+  if (texto) e.textContent = texto;
+  if (classe) e.className = classe;
+  return e;
+};
+try { $('nome').value = localStorage.getItem('tecnico') || ''; } catch (e) {}
+
+function servidor(fn, args, ok, feito) {
+  $('msg').textContent = 'Aguarde…';
+  document.querySelectorAll('button').forEach(b => b.disabled = true);
+  api(fn, ...args)
+    .then(d => {
+      D = d; desenhar();
+      $('msg').textContent = ok || '';
+      if (feito) feito();
+    })
+    .catch(e => {
+      $('msg').textContent = e instanceof TypeError || e instanceof SyntaxError
+        ? 'Sem ligação ao servidor. Verifique a internet e recarregue a página.' : e.message;
+    })
+    .finally(() => document.querySelectorAll('button').forEach(b => b.disabled = false));
+}
+
+// Reduz a fotografia antes de enviar, para ser rápido no telemóvel
+function reduzir(ficheiro, feito) {
+  if (!ficheiro) return feito('');
+  const img = new Image(), url = URL.createObjectURL(ficheiro);
+  img.onload = () => {
+    const k = Math.min(1, 900 / Math.max(img.width, img.height));
+    const c = el('canvas');
+    c.width = img.width * k; c.height = img.height * k;
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(url);
+    feito(c.toDataURL('image/jpeg', 0.75));
+  };
+  img.onerror = () => { $('msg').textContent = 'Não foi possível ler a foto. Use JPG ou PNG.'; };
+  img.src = url;
+}
+
+function mostrarFoto(f, img) {
+  const chave = f.dados.Foto;
+  const por = src => { if (src) { fotos[chave] = src; img.src = src; img.hidden = false; } };
+  if (fotos[chave]) return por(fotos[chave]);
+  api('foto', f.id).then(por).catch(() => {});
+}
+
+function imprimir(lista) {
+  if (typeof qrcode === 'undefined') { $('msg').textContent = 'Não foi possível carregar os códigos QR. Recarregue a página.'; return; }
+  $('folhaQR').replaceChildren(...lista.map(f => {
+    const q = qrcode(0, 'M');
+    q.addData(location.origin + location.pathname + '?id=' + encodeURIComponent(f.id));
+    q.make();
+    const e = el('div', '', 'etiqueta'), img = el('img');
+    img.src = q.createDataURL(8);
+    e.append(img, el('div', f.id), el('div', [f.dados.Tipo, f.dados.Modelo].join(' ')));
+    return e;
+  }));
+  setTimeout(() => window.print(), 300);
+}
+
+function cartao(f) {
+  const a = f.aberto, d = f.dados;
+  const c = el('article', '', a ? 'fora' : '');
+  c.append(el('strong', d.ID + ' - ' + [d.Tipo, d.Marca, d.Modelo].filter(x => x).join(' ')));
+    if (d.Foto) {
+    const img = el('img', '', 'foto');
+    img.alt = 'Foto de ' + f.id; img.hidden = true;
+    c.append(img); mostrarFoto(f, img);
+  }
+  D.campos.filter(k => !['ID', 'Tipo', 'Marca', 'Modelo'].includes(k) && d[k])
+    .forEach(k => c.append(el('div', k + ': ' + d[k])));
+  c.append(el('div', a ? 'Com ' + a.tecnico + ' desde ' + a.saida : 'Disponível', 'estado'));
+  if (a && a.obs) c.append(el('div', a.obs));
+  let obs;
+  if (!a) {
+    obs = el('input');
+    obs.placeholder = 'Local ou cliente (opcional)';
+    c.append(el('label'));
+    c.lastChild.append(obs);
+  }
+  const b = el('button', a ? 'Devolver' : 'Levantar');
+  b.onclick = () => {
+    if (a) {
+      if (confirm('Confirma a devolução desta ferramenta?')) servidor('devolver', [f.id], 'Devolução registada.');
+      return;
+    }
+    const nome = $('nome').value.trim();
+    if (!nome) { $('msg').textContent = 'Escreva primeiro o seu nome.'; $('nome').focus(); return; }
+    try { localStorage.setItem('tecnico', nome); } catch (e) {}
+    servidor('levantar', [f.id, nome, obs.value], 'Levantamento registado.');
+  };
+  c.append(b);
+  const q = el('button', 'Etiqueta QR', 'extra');
+  q.onclick = () => imprimir([f]);
+   c.append(q);
+  if (!d.Foto) {
+    const nova = el('label', 'Adicionar foto'), inp = el('input');
+    inp.type = 'file'; inp.accept = 'image/*';
+    inp.onchange = () => reduzir(inp.files[0], img => img && servidor('mudarFoto', [f.id, img], 'Foto guardada.'));
+    nova.append(inp);
+    c.append(nova);
+  }
+  if (f.historico.length) {
+    const h = el('details');
+    h.append(el('summary', 'Últimos movimentos'));
+    f.historico.forEach(m => h.append(el('div', m.tecnico + ': ' + m.saida + ' até ' + (m.entrada || 'agora'))));
+    c.append(h);
+  }
+  return c;
+}
+
+function visiveis() {
+  const q = $('pesquisa').value.toLowerCase();
+  return D.ferramentas.filter(f => so ? f.id === so :
+    (Object.values(f.dados).join(' ') + ' ' + (f.aberto ? f.aberto.tecnico : '')).toLowerCase().includes(q));
+}
+
+function desenhar() {
+  const q = $('pesquisa').value, vistas = visiveis();
+  $('todas').hidden = !so;
+  $('pesquisa').hidden = !!so;
+  $('lista').replaceChildren(...vistas.map(cartao));
+  if (!vistas.length) $('lista').append(el('p', q || so ? 'Nenhuma ferramenta encontrada.' : 'Ainda não há ferramentas. Registe a primeira abaixo.'));
+  // Só recria o formulário se as colunas mudarem, para não apagar o que se está a escrever
+  if ($('campos').dataset.campos !== D.campos.join()) {
+    $('campos').dataset.campos = D.campos.join();
+    $('campos').replaceChildren(...D.campos.map(k => {
+      const l = el('label', k === 'ID' ? 'ID interno' : k), i = el('input');
+      i.name = k; l.append(i); return l;
+    }));
+  }
+}
+
+$('pesquisa').oninput = desenhar;
+$('guardar').onclick = () => {
+  const dados = {};
+  $('campos').querySelectorAll('input').forEach(i => dados[i.name] = i.value.trim());
+  if (!dados.ID || !dados.Tipo || !dados.Modelo) { $('msg').textContent = 'Preencha pelo menos o ID interno, o tipo e o modelo.'; return; }
+  reduzir($('ficheiro').files[0], img => servidor('registar', [dados, img], 'Ferramenta registada.',
+    () => document.querySelectorAll('#novo input').forEach(i => i.value = '')));
+};
+$('etiquetas').onclick = () => imprimir(visiveis());
+$('todas').onclick = () => { so = ''; desenhar(); };
+api('logotipo').then(src => { if (src) { $('logo').src = src; $('logo').hidden = false; } }).catch(() => {});
+so = new URLSearchParams(location.search).get('id') || '';
+servidor('obterDados', []);
+</script>
+</body>
+</html>
