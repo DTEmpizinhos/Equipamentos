@@ -132,7 +132,7 @@ function imprimir(lista) {
     q.make();
     const e = el('div', '', 'etiqueta'), img = el('img');
     img.src = q.createDataURL(8);
-    e.append(img, el('div', f.id), el('div', [f.dados.Tipo, f.dados.Modelo].join(' ')));
+    e.append(img, el('div', f.id), el('div', [f.dados.Tipo, f.dados.Marca].join(' ')));
     return e;
   }));
   setTimeout(() => window.print(), 300);
