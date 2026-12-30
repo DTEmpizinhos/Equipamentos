@@ -36,6 +36,7 @@ body{background:#fff;color:#000}
 .etiqueta{width:40mm;text-align:center;font-size:12pt;font-weight:bold;border:1px dashed #999;padding:2mm;break-inside:avoid}
 .etiqueta img{display:block;width:30mm;height:30mm;margin:0 auto -3mm}
 }
+select{font:inherit;width:100%;padding:11px;border-radius:8px;border:1px solid var(--linha);background:var(--cartao);color:var(--texto)}
 </style>
 </head>
 <body>
@@ -45,6 +46,12 @@ body{background:#fff;color:#000}
 <div id="msg" role="status">A carregar…</div>
 <label>O seu nome:<input id="nome" autocomplete="name"></label>
 <input id="pesquisa" type="search" placeholder="Pesquisar: ID, marca, modelo, SN, compatibilidade, técnico" aria-label="Pesquisar">
+<label id="filtro">Disponibilidade:
+<select id="disponibilidade">
+  <option value="">Todos</option>
+  <option value="livre">Disponíveis</option>
+  <option value="fora">Levantados</option>
+</select></label>
 <div id="lista"></div>
 <details id="novo">
 <summary>Registar novo equipamento</summary>
@@ -191,16 +198,22 @@ function cartao(f) {
 
 function visiveis() {
   const q = $('pesquisa').value.toLowerCase();
-  return D.ferramentas.filter(f => so ? f.id === so :
-    (Object.values(f.dados).join(' ') + ' ' + (f.aberto ? f.aberto.tecnico : '')).toLowerCase().includes(q));
+  const disp = $('disponibilidade').value;
+  return D.ferramentas.filter(f => {
+    if (so) return f.id === so;
+    if (disp === 'livre' && f.aberto) return false;
+    if (disp === 'fora' && !f.aberto) return false;
+    return (Object.values(f.dados).join(' ') + ' ' + (f.aberto ? f.aberto.tecnico : '')).toLowerCase().includes(q);
+  });
 }
 
 function desenhar() {
   const q = $('pesquisa').value, vistas = visiveis();
   $('todas').hidden = !so;
   $('pesquisa').hidden = !!so;
+  $('filtro').hidden = !!so;
   $('lista').replaceChildren(...vistas.map(cartao));
-  if (!vistas.length) $('lista').append(el('p', q || so ? 'Nenhuma ferramenta encontrada.' : 'Ainda não há ferramentas. Registe a primeira abaixo.'));
+  if (!vistas.length) $('lista').append(el('p', q || so || $('disponibilidade').value ? 'Nenhuma ferramenta encontrada.' : 'Ainda não há ferramentas. Registe a primeira abaixo.'));
   // Só recria o formulário se as colunas mudarem, para não apagar o que se está a escrever
   if ($('campos').dataset.campos !== D.campos.join()) {
     $('campos').dataset.campos = D.campos.join();
@@ -212,6 +225,7 @@ function desenhar() {
 }
 
 $('pesquisa').oninput = desenhar;
+$('disponibilidade').onchange = desenhar;
 $('guardar').onclick = () => {
   const dados = {};
   $('campos').querySelectorAll('input').forEach(i => dados[i.name] = i.value.trim());
